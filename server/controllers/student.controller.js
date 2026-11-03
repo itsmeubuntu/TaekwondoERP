@@ -95,22 +95,17 @@ exports.getStudent = async (req, res) => {
       });
     }
 
-    const { page = 1, limit = 20 } = req.query;
-    const pageNum = Math.max(Number(page) || 1, 1);
-    const limitNum = Math.max(Number(limit) || 20, 1);
-    const skip = (pageNum - 1) * limitNum;
-
-    const [students, total] = await Promise.all([
-      Student.find().sort({ createdAt: -1 }).skip(skip).limit(limitNum),
-      Student.countDocuments(),
-    ]);
+    const student = await Student.findById(req.params.id);
+    if (!student) {
+      return res.status(404).json({
+        success: false,
+        message: "Student not found.",
+      });
+    }
 
     res.status(200).json({
       success: true,
-      students,
-      total,
-      page: pageNum,
-      totalPages: Math.ceil(total / limitNum),
+      student,
     });
   } catch (error) {
     res.status(500).json({
