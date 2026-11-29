@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
@@ -31,16 +30,8 @@ function ChangePassword() {
       return;
     }
 
-    if (
-      form.newPassword.length < 12 ||
-      !/[A-Z]/.test(form.newPassword) ||
-      !/[a-z]/.test(form.newPassword) ||
-      !/[0-9]/.test(form.newPassword) ||
-      !/[!@#$%^&*(),.?":{}|<>_\-+=/[\];'`~\\]/.test(form.newPassword)
-    ) {
-      setError(
-        "Use at least 12 characters, including uppercase, lowercase, a number, and a special character."
-      );
+    if (form.newPassword.length < 8) {
+      setError("Use at least 8 characters.");
       return;
     }
 

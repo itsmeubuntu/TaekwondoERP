@@ -11,6 +11,9 @@ const AuditLog = require("../models/auditLog");
 |--------------------------------------------------------------------------
 */
 
+// Minimum length for the change-password form (change this number to adjust).
+const MIN_NEW_PASSWORD_LENGTH = 8;
+
 const validatePassword = (password) => {
   const errors = [];
 
@@ -767,13 +770,13 @@ exports.changePassword = async (req, res) => {
       });
     }
 
-    const passwordValidation = validatePassword(newPassword);
-
-    if (!passwordValidation.valid) {
+    if (
+      typeof newPassword !== "string" ||
+      newPassword.length < MIN_NEW_PASSWORD_LENGTH
+    ) {
       return res.status(400).json({
         success: false,
-        message: "New password does not meet security requirements",
-        errors: passwordValidation.errors,
+        message: `New password must be at least ${MIN_NEW_PASSWORD_LENGTH} characters long`,
       });
     }
 

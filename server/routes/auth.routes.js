@@ -116,8 +116,8 @@ router.post(
     .withMessage("Current password is required"),
   body("newPassword")
     .isString()
-    .isLength({ min: 12, max: 128 })
-    .withMessage("New password must be between 12 and 128 characters"),
+    .isLength({ min: 8, max: 128 })
+    .withMessage("New password must be between 8 and 128 characters"),
   validate,
   authController.changePassword
 );

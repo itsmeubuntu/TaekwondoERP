@@ -24,7 +24,12 @@ const auditLogRoutes = require("./routes/auditLog.routes");
 
 const app = express();
 
-app.use(helmet());
+// Render/Vercel sit behind a proxy: without this every user shares one IP,
+// so rate limits and audit-log IPs would be wrong.
+app.set("trust proxy", 1);
+
+// Allow the Vercel frontend to display images served from /uploads.
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
 const allowedOrigins = process.env.CLIENT_URL
   ? process.env.CLIENT_URL

@@ -1,20 +1,19 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/user");
 
+const fail = (res, code, message, extra = {}) =>
+  res.status(code).json({ success: false, ...extra, message });
+
 const requirePasswordChangeComplete = (req, res, next) => {
-  if (!req.user) {
-    return res.status(401).json({
-      success: false,
-      message: "Not authenticated",
-    });
-  }
+  if (!req.user) return fail(res, 401, "Not authenticated");
 
   if (req.user.mustChangePassword === true) {
-    return res.status(403).json({
-      success: false,
-      code: "PASSWORD_CHANGE_REQUIRED",
-      message: "Please change your temporary password before continuing.",
-    });
+    return fail(
+      res,
+      403,
+      "Please change your temporary password before continuing.",
+      { code: "PASSWORD_CHANGE_REQUIRED" }
+    );
   }
 
   next();
@@ -23,29 +22,13 @@ const requirePasswordChangeComplete = (req, res, next) => {
 const authenticate = async (req, res, next, allowPasswordChange = false) => {
   try {
     const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith("Bearer ") && authHeader.split(" ")[1];
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        message: "Not authorized, no token",
-      });
-    }
-
-    const token = authHeader.split(" ")[1];
-
-    if (!token) {
-      return res.status(401).json({
-        success: false,
-        message: "Not authorized, no token",
-      });
-    }
+    if (!token) return fail(res, 401, "Not authorized, no token");
 
     if (!process.env.JWT_SECRET) {
       console.error("JWT_SECRET is not configured");
-      return res.status(500).json({
-        success: false,
-        message: "Server authentication configuration error",
-      });
+      return fail(res, 500, "Server authentication configuration error");
     }
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET, {
@@ -53,76 +36,42 @@ const authenticate = async (req, res, next, allowPasswordChange = false) => {
       audience: "taekwondo-erp-client",
     });
 
-    if (!decoded.id) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid authentication token",
-      });
-    }
+    if (!decoded.id) return fail(res, 401, "Invalid authentication token");
 
-    // Always get the current user from the database.
-    // Do not trust role/status information from the JWT.
+    // Always read the current user from the database; never trust JWT role/status.
     const user = await User.findById(decoded.id)
       .select("-password -hashedBackupCodes")
       .lean();
 
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: "User account no longer exists",
-      });
-    }
+    if (!user) return fail(res, 401, "User account no longer exists");
 
     const passwordVersion = user.passwordChangedAt
       ? new Date(user.passwordChangedAt).getTime()
       : null;
 
-    if (
-      passwordVersion !== null &&
-      decoded.passwordVersion !== passwordVersion
-    ) {
-      return res.status(401).json({
-        success: false,
-        message: "Authentication token is no longer valid",
-      });
+    if (passwordVersion !== null && decoded.passwordVersion !== passwordVersion) {
+      return fail(res, 401, "Authentication token is no longer valid");
     }
 
     if (user.status !== "active") {
-      return res.status(403).json({
-        success: false,
-        message: "User account is not active",
-      });
+      return fail(res, 403, "User account is not active");
     }
 
-    // Make the current database user available to all protected routes.
-    req.user = user;
+    // lean() objects have no `id`, so add it (controllers use req.user.id).
+    req.user = { ...user, id: String(user._id) };
 
-    if (!allowPasswordChange) {
-      return requirePasswordChangeComplete(req, res, next);
-    }
-
+    if (!allowPasswordChange) return requirePasswordChangeComplete(req, res, next);
     next();
   } catch (error) {
     console.error("Authentication error:", error.message);
 
     if (error.name === "TokenExpiredError") {
-      return res.status(401).json({
-        success: false,
-        message: "Authentication token has expired",
-      });
+      return fail(res, 401, "Authentication token has expired");
     }
-
     if (error.name === "JsonWebTokenError") {
-      return res.status(401).json({
-        success: false,
-        message: "Not authorized, token invalid",
-      });
+      return fail(res, 401, "Not authorized, token invalid");
     }
-
-    return res.status(401).json({
-      success: false,
-      message: "Authentication failed",
-    });
+    return fail(res, 401, "Authentication failed");
   }
 };
 
@@ -130,79 +79,39 @@ const protect = (req, res, next) => authenticate(req, res, next);
 const protectForPasswordChange = (req, res, next) =>
   authenticate(req, res, next, true);
 
+const normalize = (role) => role.replace(/_/g, "");
 
-const authorize = (...allowedRoles) => {
-  return (req, res, next) => {
-    if (!req.user) {
-      return res.status(401).json({
-        success: false,
-        message: "Not authenticated",
-      });
-    }
+const authorize = (...allowedRoles) => (req, res, next) => {
+  if (!req.user) return fail(res, 401, "Not authenticated");
 
-    const userRole = req.user.role;
+  const userRole = req.user.role;
 
-    // Super admin has access to all authorized areas.
-    if (userRole === "super_admin") {
-      return next();
-    }
+  // Super admin has access to all authorized areas.
+  if (userRole === "super_admin") return next();
 
-    const hasPermission = allowedRoles.some(
-      (role) =>
-        role === userRole ||
-        role.replace(/_/g, "") === userRole.replace(/_/g, "")
+  const allowed = allowedRoles.some(
+    (role) => role === userRole || normalize(role) === normalize(userRole)
+  );
+
+  if (!allowed) {
+    return fail(
+      res,
+      403,
+      `Access denied. Required roles: ${allowedRoles.join(", ")}. Your role: ${userRole}`
     );
-
-    if (!hasPermission) {
-      return res.status(403).json({
-        success: false,
-        message: `Access denied. Required roles: ${allowedRoles.join(
-          ", "
-        )}. Your role: ${userRole}`,
-      });
-    }
-
-    next();
-  };
-};
-
-const requireSuperAdmin = (req, res, next) => {
-  if (!req.user) {
-    return res.status(401).json({
-      success: false,
-      message: "Not authenticated",
-    });
-  }
-
-  if (req.user.role !== "super_admin") {
-    return res.status(403).json({
-      success: false,
-      message: "Super admin access required",
-    });
   }
 
   next();
 };
 
-const requireAdmin = (req, res, next) => {
-  if (!req.user) {
-    return res.status(401).json({
-      success: false,
-      message: "Not authenticated",
-    });
-  }
-
-  const allowed = ["super_admin", "admin"];
-
-  if (!allowed.includes(req.user.role)) {
-    return res.status(403).json({
-      success: false,
-      message: "Admin access required",
-    });
-  }
-
+const requireRole = (roles, message) => (req, res, next) => {
+  if (!req.user) return fail(res, 401, "Not authenticated");
+  if (!roles.includes(req.user.role)) return fail(res, 403, message);
   next();
 };
+
+const requireSuperAdmin = requireRole(["super_admin"], "Super admin access required");
+const requireAdmin = requireRole(["super_admin", "admin"], "Admin access required");
 
 module.exports = {
   protect,
