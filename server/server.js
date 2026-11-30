@@ -1,5 +1,10 @@
 require("dotenv").config();
 
+// Local only: some networks block the Atlas (SRV) DNS lookup, so use Google DNS.
+if (process.env.NODE_ENV !== "production") {
+  require("dns").setServers(["8.8.8.8", "8.8.4.4"]);
+}
+
 const app = require("./app");
 const connectDB = require("./config/db");
 
